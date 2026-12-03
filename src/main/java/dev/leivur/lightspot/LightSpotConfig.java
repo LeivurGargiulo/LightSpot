@@ -1,0 +1,129 @@
+package dev.leivur.lightspot;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
+
+/** All settings, in {@code config/lightspot.json}. */
+public final class LightSpotConfig {
+	/** When the overlay shows. */
+	public enum Mode {
+		/** Only while a light source is in either hand. */
+		HOLDING,
+		/** Always, planning for {@link LightSpotConfig#defaultLevel} when nothing is held. */
+		ALWAYS,
+		OFF
+	}
+
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("lightspot.json");
+	private static LightSpotConfig instance;
+
+	public Mode mode = Mode.HOLDING;
+
+	/** How far from you, in blocks, tiles are looked at. */
+	public int radius = 12;
+	public int blocksBelow = 5;
+	public int blocksAbove = 3;
+
+	/** Light level assumed when nothing is held and the mode is ALWAYS. A torch is 14. */
+	public int defaultLevel = 14;
+	/** How many spots to suggest, best first. */
+	public int maxSpots = 3;
+	/** A spot is only suggested if it makes at least this many dark tiles safe. */
+	public int minGain = 3;
+
+	public boolean showSuggestions = true;
+	public boolean showDarkTiles = true;
+	/** Also tint tiles that already have light, in green. */
+	public boolean showSafeTiles = false;
+	public boolean showHud = true;
+	public boolean seeThrough = false;
+
+	/** Tiles with block light 0 and at least this much sky light only spawn mobs at night. */
+	public int daySkyLight = 8;
+
+	public float tileOpacity = 0.35f;
+	public float lineWidth = 2.0f;
+
+	public String darkColor = "#FF3B30";
+	public String nightColor = "#FFC93C";
+	public String safeColor = "#34C759";
+	public String spotColor = "#4AE3FF";
+	public String coveredColor = "#34C759";
+
+	public static LightSpotConfig get() {
+		if (instance == null) {
+			instance = load();
+		}
+
+		return instance;
+	}
+
+	public void save() {
+		try {
+			Files.createDirectories(FILE.getParent());
+			Files.writeString(FILE, GSON.toJson(this), StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			LightSpotClient.LOGGER.warn("Could not save {}", FILE, e);
+		}
+	}
+
+	private static LightSpotConfig load() {
+		LightSpotConfig config = new LightSpotConfig();
+
+		if (Files.isRegularFile(FILE)) {
+			try {
+				LightSpotConfig read = GSON.fromJson(Files.readString(FILE, StandardCharsets.UTF_8), LightSpotConfig.class);
+
+				if (read != null) {
+					config = read;
+				}
+			} catch (IOException | RuntimeException e) {
+				LightSpotClient.LOGGER.warn("Could not read {}, using defaults", FILE, e);
+			}
+		}
+
+		config.sanitise();
+		config.save();
+		return config;
+	}
+
+	/** Keeps a hand edited file from crashing the scanner. */
+	private void sanitise() {
+		if (mode == null) {
+			mode = Mode.HOLDING;
+		}
+
+		radius = Math.clamp(radius, 4, 32);
+		blocksBelow = Math.clamp(blocksBelow, 1, 16);
+		blocksAbove = Math.clamp(blocksAbove, 1, 16);
+		defaultLevel = Math.clamp(defaultLevel, 1, 15);
+		maxSpots = Math.clamp(maxSpots, 1, 8);
+		minGain = Math.clamp(minGain, 1, 100);
+		daySkyLight = Math.clamp(daySkyLight, 1, 15);
+		tileOpacity = Math.clamp(tileOpacity, 0.05f, 1.0f);
+		lineWidth = Math.clamp(lineWidth, 0.5f, 8.0f);
+	}
+
+	public void cycleMode() {
+		mode = switch (mode) {
+			case HOLDING -> Mode.ALWAYS;
+			case ALWAYS -> Mode.OFF;
+			case OFF -> Mode.HOLDING;
+		};
+	}
+
+	/** {@code "#RRGGBB"} to a packed int, white when it does not parse. */
+	public static int parseColor(String text) {
+		try {
+			return Integer.parseInt(text.startsWith("#") ? text.substring(1) : text, 16) & 0xFFFFFF;
+		} catch (RuntimeException e) {
+			return 0xFFFFFF;
+		}
+	}
+}
