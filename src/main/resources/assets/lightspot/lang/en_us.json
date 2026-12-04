@@ -17,11 +17,11 @@
   "lightspot.settings.mode": "Mode: %s",
   "lightspot.settings.suggestions": "Suggested spots: %s",
   "lightspot.settings.dark": "Dark tiles: %s",
-  "lightspot.settings.safe": "Lit tiles: %s",
   "lightspot.settings.hud": "Info text: %s",
   "lightspot.settings.see_through": "See through terrain: %s",
-  "lightspot.settings.radius": "Scan radius",
-  "lightspot.settings.spots": "Spots to show / minimum tiles",
+  "lightspot.settings.grid": "Light levels on lit tiles: %s",
+  "lightspot.settings.radius": "Scan radius / grid radius",
+  "lightspot.settings.inside": "Tiles past the dark edge",
   "lightspot.settings.default_level": "Light level when empty handed",
   "lightspot.settings.day_sky": "Sky light that counts as day"
 }

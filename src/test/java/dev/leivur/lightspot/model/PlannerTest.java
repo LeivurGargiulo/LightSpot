@@ -22,41 +22,79 @@ class PlannerTest {
 		return s;
 	}
 
-	@Test
-	void oneTorchInTheMiddleLightsASmallRoom() {
-		Planner.Result r = Planner.plan(room(9), 14, 3, 1, 4, 1, 4);
-		assertEquals(81, r.dark());
-		assertEquals(1, r.spots().size());
-		Planner.Spot spot = r.spots().get(0);
-		assertEquals(4, spot.x(), "ties go to the spot nearest the player");
-		assertEquals(4, spot.z());
-		assertEquals(81, spot.gain());
-		assertEquals(0, r.darkAfter());
-	}
+	/** A 1-wide corridor of 20 tiles; the first {@code litCount} tiles from x = 0 have light 8. */
+	private static Snapshot corridor(int litCount) {
+		Snapshot s = new Snapshot(0, 0, 0, 20, 4, 1);
 
-	@Test
-	void aLongCorridorNeedsMoreThanOneTorchAndTheFirstSpotIsTheBest() {
-		// A torch lights tiles up to 13 away, so 40 tiles in a row need 2 torches.
-		Snapshot s = new Snapshot(0, 0, 0, 40, 4, 1);
-
-		for (int x = 0; x < 40; x++) {
+		for (int x = 0; x < 20; x++) {
 			s.set(x, 0, 0, 15, 0, 0, 0);
-			s.set(x, 1, 0, 0, 0, 0, Snapshot.TILE | Snapshot.PLACEABLE);
+			s.set(x, 1, 0, 0, x < litCount ? 8 : 0, 0, Snapshot.TILE | Snapshot.PLACEABLE);
 			s.set(x, 2, 0, 0, 0, 0, 0);
 			s.set(x, 3, 0, 15, 0, 0, 0);
 		}
 
-		Planner.Result r = Planner.plan(s, 14, 5, 1, 0, 1, 0);
-		assertEquals(2, r.spots().size());
-		assertEquals(0, r.darkAfter());
-		assertTrue(r.spots().get(0).gain() >= r.spots().get(1).gain());
-		
-		// 27 tiles per torch at most: 13 each side plus its own.
-		assertEquals(27, r.spots().get(0).gain());
+		return s;
 	}
 
 	@Test
-	void lightDoesNotPassThroughWalls() {
+	void theLightGoesFourTilesPastTheFirstDarkOne() {
+		// Lit up to x = 4, so the first dark tile is x = 5 and four more in is x = 9.
+		Planner.Result r = Planner.plan(corridor(5), 14, 4, 0, 1, 0);
+		assertEquals(1, r.spots().size());
+		assertEquals(9, r.spots().get(0).x());
+	}
+
+	@Test
+	void theSpotStaysWhereItWasWhileThePlayerWalks() {
+		Snapshot s = corridor(5);
+		Planner.Spot first = Planner.plan(s, 14, 4, 20, 1, 0).spots().get(0);
+		assertEquals(9, first.x());
+		// Same dark zone, player somewhere else: still the same tile.
+		Planner.Spot again = Planner.plan(s, 14, 4, 6, 1, 0, new int[] {first.x(), first.y(), first.z()}).spots().get(0);
+		assertEquals(9, again.x());
+		// Once that tile is lit the suggestion moves on.
+		s.set(9, 1, 0, 0, 14, 0, Snapshot.TILE | Snapshot.PLACEABLE);
+		assertTrue(Planner.plan(s, 14, 4, 6, 1, 0, new int[] {9, 1, 0}).spots().isEmpty()
+				|| Planner.plan(s, 14, 4, 6, 1, 0, new int[] {9, 1, 0}).spots().get(0).x() != 9);
+	}
+
+	@Test
+	void insideDepthIsConfigurable() {
+		assertEquals(7, Planner.plan(corridor(5), 14, 2, 0, 1, 0).spots().get(0).x());
+	}
+
+	@Test
+	void aDarkZoneShallowerThanTheDepthUsesItsDeepestTile() {
+		Snapshot s = corridor(17);
+		Planner.Result r = Planner.plan(s, 14, 4, 0, 1, 0);
+		assertEquals(19, r.spots().get(0).x());
+	}
+
+	@Test
+	void theNearestOfTheEdgeTilesWins() {
+		// Lit in the middle: two dark arms, the player on the right one.
+		Snapshot s = new Snapshot(0, 0, 0, 21, 4, 1);
+
+		for (int x = 0; x < 21; x++) {
+			s.set(x, 0, 0, 15, 0, 0, 0);
+			s.set(x, 1, 0, 0, x == 10 ? 8 : 0, 0, Snapshot.TILE | Snapshot.PLACEABLE);
+			s.set(x, 2, 0, 0, 0, 0, 0);
+			s.set(x, 3, 0, 15, 0, 0, 0);
+		}
+
+		assertEquals(15, Planner.plan(s, 14, 4, 12, 1, 0).spots().get(0).x());
+		assertEquals(5, Planner.plan(s, 14, 4, 2, 1, 0).spots().get(0).x());
+	}
+
+	@Test
+	void withNothingLitTheTileNearestThePlayerIsUsed() {
+		Planner.Result r = Planner.plan(room(9), 14, 4, 3, 1, 6);
+		assertEquals(3, r.spots().get(0).x());
+		assertEquals(6, r.spots().get(0).z());
+	}
+
+	@Test
+	void lightDoesNotPassThroughWallsWhenCounting() {
 		Snapshot s = room(9);
 
 		for (int y = 1; y <= 2; y++) {
@@ -65,20 +103,16 @@ class PlannerTest {
 			}
 		}
 
-		Planner.Result r = Planner.plan(s, 14, 5, 1, 0, 1, 0);
-		// Each half needs its own torch.
-		assertEquals(2, r.spots().size());
-		assertEquals(0, r.darkAfter());
+		Planner.Result r = Planner.plan(s, 14, 4, 0, 1, 0);
+		assertEquals(72, r.dark());
+		assertEquals(36, r.spots().get(0).gain(), "only its own side of the wall");
 	}
 
 	@Test
-	void alreadyLitTilesAreNotCounted() {
-		Snapshot s = room(5);
-		s.set(2, 1, 2, 0, 14, 0, Snapshot.TILE | Snapshot.PLACEABLE);
-		Planner.Result r = Planner.plan(s, 14, 3, 1, 0, 1, 0);
-		// Light reaches the whole 5x5 floor from the torch already there.
-		assertEquals(24, r.dark());
-		assertEquals(0, Planner.plan(lit(), 14, 3, 1, 0, 1, 0).dark());
+	void anAllLitAreaHasNoSuggestion() {
+		Planner.Result r = Planner.plan(lit(), 14, 4, 0, 1, 0);
+		assertEquals(0, r.dark());
+		assertTrue(r.spots().isEmpty());
 	}
 
 	private static Snapshot lit() {
@@ -94,11 +128,5 @@ class PlannerTest {
 		}
 
 		return s;
-	}
-
-	@Test
-	void minGainFiltersTinyImprovements() {
-		Planner.Result r = Planner.plan(room(9), 14, 3, 100, 0, 1, 0);
-		assertTrue(r.spots().isEmpty());
 	}
 }

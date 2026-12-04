@@ -104,13 +104,22 @@ public final class Scanner {
 		int px = mc.player.getBlockX();
 		int py = mc.player.getBlockY();
 		int pz = mc.player.getBlockZ();
-		int maxSpots = config.showSuggestions ? config.maxSpots : 0;
-		int minGain = config.minGain;
+		int inside = config.insideDepth;
+		boolean suggest = config.showSuggestions;
+		State before = state;
+		int[] keep = null;
+
+		if (before != null && before.level() == emission && !before.plan().spots().isEmpty()) {
+			Planner.Spot last = before.plan().spots().get(0);
+			keep = new int[] {last.x(), last.y(), last.z()};
+		}
+
+		int[] keepFinal = keep;
 		busy = true;
 
 		WORKER.execute(() -> {
 			try {
-				Planner.Result plan = Planner.plan(snapshot, levelOut, maxSpots, minGain, px, py, pz);
+				Planner.Result plan = Planner.plan(snapshot, suggest ? levelOut : 0, inside, px, py, pz, keepFinal);
 				state = new State(plan, snapshot, levelOut, name, held);
 			} catch (RuntimeException e) {
 				dev.leivur.lightspot.LightSpotClient.LOGGER.warn("Planning failed", e);

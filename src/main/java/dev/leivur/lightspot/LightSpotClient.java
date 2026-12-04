@@ -21,7 +21,8 @@ public final class LightSpotClient implements ClientModInitializer {
 		LightSpotConfig.get();
 		Keys.init();
 		ClientTickEvents.END_CLIENT_TICK.register(Scanner::tick);
-		LevelRenderEvents.END_MAIN.register(OverlayRenderer::render);
+		LevelRenderEvents.COLLECT_SUBMITS.register(OverlayRenderer::collect);
+		LevelRenderEvents.END_MAIN.register(OverlayRenderer::renderSeeThrough);
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(MOD_ID, "hud"), Hud::render);
 	}
 }

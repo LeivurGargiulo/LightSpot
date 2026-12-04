@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import dev.leivur.lightspot.LightSpotConfig;
@@ -11,37 +12,48 @@ import dev.leivur.lightspot.client.Scanner;
 import dev.leivur.lightspot.model.Planner;
 import dev.leivur.lightspot.model.Snapshot;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
 /**
- * Draws the result of the last scan: a tint on every tile by how safe it is, and a beam and an
- * outline on each suggested spot. It only reads the finished plan, so the cost of a frame is the
- * number of tiles in the box and nothing else. Vertices are written relative to the camera so far
- * from the origin the float coordinates stay precise.
+ * Draws the result of the last scan: a tint on every floor tile by its light level (red 0, yellow
+ * 1 to 3, green 4 and up), and a beam and an outline on the suggested spot. It only reads the finished plan, so the cost
+ * of a frame is the number of tiles in the box and nothing else. Vertices are written relative to
+ * the camera so far from the origin the float coordinates stay precise.
+ *
+ * <p>There are two ways to get the shapes on screen. The normal one hands them to the game's own
+ * submit queue with vanilla render types ({@link #collect}), which is what shader packs (Iris)
+ * understand and shade, so the overlay shows with shaders on. The other ({@link #renderSeeThrough})
+ * draws straight into the frame with its own pipelines, which is the only way to draw through
+ * walls, and is only used for that and only when no shader pack is running.
  */
 public final class OverlayRenderer {
 	private static final float FLOOR_LIFT = 0.02f;
 
+	private static boolean irisChecked;
+	private static java.lang.reflect.Method irisInUse;
+	private static Object irisApi;
+
 	private OverlayRenderer() {
 	}
 
-	public static void render(LevelRenderContext context) {
+	/** What one frame needs, worked out once and shared by every shape. */
+	private record Frame(LightSpotConfig config, Snapshot snap, Planner.Result plan, boolean[] covered, Vec3 camera) {
+	}
+
+	private static Frame frame() {
 		Scanner.State state = Scanner.state();
 		Minecraft mc = Minecraft.getInstance();
-		PoseStack stack = context.poseStack();
 
-		if (state == null || stack == null || mc.player == null) {
-			return;
+		if (state == null || mc.player == null) {
+			return null;
 		}
 
-		LightSpotConfig config = LightSpotConfig.get();
-		Vec3 camera = mc.gameRenderer.mainCamera().position();
-		Matrix4f matrix = stack.last().pose();
 		Snapshot snap = state.snapshot();
 		Planner.Result plan = state.plan();
-
 		boolean[] covered = new boolean[snap.size()];
 
 		for (Planner.Spot spot : plan.spots()) {
@@ -50,20 +62,102 @@ public final class OverlayRenderer {
 			}
 		}
 
-		drawTiles(config, snap, covered, camera, matrix);
-		drawSpots(config, plan, camera, matrix);
+		return new Frame(LightSpotConfig.get(), snap, plan, covered, mc.gameRenderer.mainCamera().position());
 	}
 
-	private static void drawTiles(LightSpotConfig config, Snapshot snap, boolean[] covered, Vec3 camera, Matrix4f matrix) {
-		if (!config.showDarkTiles && !config.showSafeTiles) {
+	/** Whether a shader pack is running. Iris is optional, so it is asked by name. */
+	public static boolean shadersActive() {
+		if (!irisChecked) {
+			irisChecked = true;
+
+			if (FabricLoader.getInstance().isModLoaded("iris")) {
+				try {
+					Class<?> api = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+					irisApi = api.getMethod("getInstance").invoke(null);
+					irisInUse = api.getMethod("isShaderPackInUse");
+				} catch (ReflectiveOperationException | RuntimeException e) {
+					irisApi = null;
+					irisInUse = null;
+				}
+			}
+		}
+
+		if (irisInUse == null) {
+			return false;
+		}
+
+		try {
+			return (boolean) irisInUse.invoke(irisApi);
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			return false;
+		}
+	}
+
+	/** Draw through walls with our own pipelines: only when asked for and no shader pack is running. */
+	private static boolean legacy(LightSpotConfig config) {
+		return config.seeThrough && !shadersActive();
+	}
+
+	/** The normal path: vanilla render types through the submit queue, so shaders handle them. */
+	public static void collect(LevelRenderContext context) {
+		Frame f = frame();
+		PoseStack stack = context.poseStack();
+
+		if (f == null || stack == null || legacy(f.config())) {
 			return;
 		}
 
-		BufferBuilder buffer = Pipelines.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
+		var submit = context.submitNodeCollector();
+		var config = f.config();
+
+		if (config.showDarkTiles || config.showGrid) {
+			submit.submitCustomGeometry(stack, RenderTypes.debugQuads(),
+					(pose, buffer) -> tiles(buffer, pose.pose(), f));
+		}
+
+		if (config.showSuggestions && !f.plan().spots().isEmpty()) {
+			submit.submitCustomGeometry(stack, RenderTypes.debugQuads(),
+					(pose, buffer) -> beams(buffer, pose.pose(), f));
+			submit.submitCustomGeometry(stack, RenderTypes.linesTranslucent(),
+					(pose, buffer) -> outlines(buffer, pose.pose(), f));
+		}
+	}
+
+	/** The see-through path, called at the very end of the level pass. */
+	public static void renderSeeThrough(LevelRenderContext context) {
+		Frame f = frame();
+		PoseStack stack = context.poseStack();
+
+		if (f == null || stack == null || !legacy(f.config())) {
+			return;
+		}
+
+		Matrix4f matrix = stack.last().pose();
+		var config = f.config();
+
+		if (config.showDarkTiles || config.showGrid) {
+			BufferBuilder quads = Pipelines.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
+			finish(quads, tiles(quads, matrix, f), Pipelines.FACES_SEE_THROUGH);
+		}
+
+		if (config.showSuggestions && !f.plan().spots().isEmpty()) {
+			BufferBuilder quads = Pipelines.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
+			finish(quads, beams(quads, matrix, f), Pipelines.FACES_SEE_THROUGH);
+			BufferBuilder lines = Pipelines.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
+			finish(lines, outlines(lines, matrix, f), Pipelines.LINES_SEE_THROUGH);
+		}
+	}
+
+	private static boolean tiles(VertexConsumer b, Matrix4f m, Frame f) {
+		LightSpotConfig config = f.config();
+		Snapshot snap = f.snap();
 		int dark = LightSpotConfig.parseColor(config.darkColor);
 		int night = LightSpotConfig.parseColor(config.nightColor);
 		int safe = LightSpotConfig.parseColor(config.safeColor);
+		int low = LightSpotConfig.parseColor(config.lowColor);
+		float reach = config.gridRadius + 0.5f;
 		int fixed = LightSpotConfig.parseColor(config.coveredColor);
+		Vec3 camera = f.camera();
 		boolean any = false;
 
 		for (int i = 0; i < snap.size(); i++) {
@@ -75,13 +169,16 @@ public final class OverlayRenderer {
 			float alpha = config.tileOpacity;
 
 			if (snap.blockLight(i) > 0) {
-				if (!config.showSafeTiles) {
+				double dx = snap.x(i) + 0.5 - camera.x;
+				double dz = snap.z(i) + 0.5 - camera.z;
+
+				if (!config.showGrid || dx * dx + dz * dz > reach * reach) {
 					continue;
 				}
 
-				color = safe;
-				alpha *= 0.5f;
-			} else if (covered[i]) {
+				color = snap.blockLight(i) < 4 ? low : safe;
+				alpha *= 0.7f;
+			} else if (f.covered()[i]) {
 				color = fixed;
 				alpha *= 0.8f;
 			} else if (!config.showDarkTiles) {
@@ -93,44 +190,43 @@ public final class OverlayRenderer {
 			float x = (float) (snap.x(i) - camera.x);
 			float y = (float) (snap.y(i) - camera.y) + FLOOR_LIFT;
 			float z = (float) (snap.z(i) - camera.z);
-			Shapes.flat(buffer, matrix, x + 0.05f, y, z + 0.05f, x + 0.95f, z + 0.95f, color, alpha);
+			Shapes.flat(b, m, x + 0.05f, y, z + 0.05f, x + 0.95f, z + 0.95f, color, alpha);
 			any = true;
 		}
 
-		finish(buffer, any, config.seeThrough ? Pipelines.FACES_SEE_THROUGH : Pipelines.FACES);
+		return any;
 	}
 
-	private static void drawSpots(LightSpotConfig config, Planner.Result plan, Vec3 camera, Matrix4f matrix) {
-		if (!config.showSuggestions || plan.spots().isEmpty()) {
-			return;
-		}
-
-		int color = LightSpotConfig.parseColor(config.spotColor);
-		BufferBuilder beams = Pipelines.begin(PrimitiveTopology.QUADS, DefaultVertexFormat.POSITION_COLOR);
+	private static boolean beams(VertexConsumer b, Matrix4f m, Frame f) {
+		int color = LightSpotConfig.parseColor(f.config().spotColor);
+		Vec3 camera = f.camera();
 		int rank = 0;
 
-		for (Planner.Spot spot : plan.spots()) {
+		for (Planner.Spot spot : f.plan().spots()) {
 			float x = (float) (spot.x() - camera.x);
 			float y = (float) (spot.y() - camera.y);
 			float z = (float) (spot.z() - camera.z);
 			float alpha = rank++ == 0 ? 0.6f : 0.35f;
-			Shapes.column(beams, matrix, x + 0.35f, y, z + 0.35f, x + 0.65f, y + 2.5f, z + 0.65f, color, alpha);
+			Shapes.column(b, m, x + 0.35f, y, z + 0.35f, x + 0.65f, y + 2.5f, z + 0.65f, color, alpha);
 		}
 
-		finish(beams, true, config.seeThrough ? Pipelines.FACES_SEE_THROUGH : Pipelines.FACES);
+		return true;
+	}
 
-		Shapes.lineWidth(config.lineWidth);
-		BufferBuilder lines = Pipelines.begin(PrimitiveTopology.LINES, DefaultVertexFormat.POSITION_COLOR_NORMAL_LINE_WIDTH);
-		rank = 0;
+	private static boolean outlines(VertexConsumer b, Matrix4f m, Frame f) {
+		Shapes.lineWidth(f.config().lineWidth);
+		int color = LightSpotConfig.parseColor(f.config().spotColor);
+		Vec3 camera = f.camera();
+		int rank = 0;
 
-		for (Planner.Spot spot : plan.spots()) {
+		for (Planner.Spot spot : f.plan().spots()) {
 			float x = (float) (spot.x() - camera.x);
 			float y = (float) (spot.y() - camera.y);
 			float z = (float) (spot.z() - camera.z);
-			Shapes.blockOutline(lines, matrix, x, y, z, color, rank++ == 0 ? 1.0f : 0.6f);
+			Shapes.blockOutline(b, m, x, y, z, color, rank++ == 0 ? 1.0f : 0.6f);
 		}
 
-		finish(lines, true, config.seeThrough ? Pipelines.LINES_SEE_THROUGH : Pipelines.LINES);
+		return true;
 	}
 
 	private static void finish(BufferBuilder buffer, boolean any, RenderPipeline pipeline) {

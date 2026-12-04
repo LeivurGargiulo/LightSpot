@@ -1,29 +1,30 @@
 package dev.leivur.lightspot.model;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Picks the fewest spots for a light source that make the most dark tiles safe.
+ * Picks where the next light goes, the way a player does it by hand with a light level overlay:
+ * find the dark zone (block light 0), start at the first dark tile next to a lit one, and go a few
+ * tiles into the dark. The light goes there. It is one suggestion, not an optimal cover: once it
+ * is placed the dark zone is smaller and the next suggestion appears.
  *
- * <p>This is greedy set cover: every place a torch could stand lights a known set of dark tiles
- * (found by spreading light the way the game does, one level less per block, stopped by solid
- * blocks), then the spot that lights the most tiles that are still dark is taken, and repeated.
- * Greedy is not always the true minimum, but it is within a small factor of it and the spots
- * come out in a useful order: the first one is always the best single placement.
+ * <p>"Depth" is how many tiles a dark tile is from the lit area, counting the first dark tile as
+ * 1. The suggestion is a placeable dark tile at depth {@code 1 + inside}; when no dark zone is
+ * that deep, the deepest one is used. When nothing nearby is lit at all there is no edge to
+ * measure from, so the dark tile nearest the player is used.
  */
 public final class Planner {
 	private Planner() {
 	}
 
-	/** One suggested spot, and the dark tiles it fixes that the spots before it did not. */
+	/** One suggested spot, and the dark tiles its light reaches. */
 	public record Spot(int x, int y, int z, int gain, int[] covered) {
 	}
 
 	public record Result(int tiles, int dark, List<Spot> spots) {
 		public static final Result EMPTY = new Result(0, 0, List.of());
 
-		/** Dark tiles left once every suggested spot is lit. */
+		/** Dark tiles left once the suggested light is placed. */
 		public int darkAfter() {
 			int fixed = 0;
 
@@ -37,11 +38,19 @@ public final class Planner {
 
 	/**
 	 * @param emission light level of the source that will be placed (a torch is 14)
-	 * @param maxSpots how many spots to suggest at most
-	 * @param minGain a spot must light at least this many dark tiles to be worth suggesting
-	 * @param px player position, used only to break ties in favour of the nearest spot
+	 * @param inside how many tiles past the first dark tile the light goes
+	 * @param px player position, used to pick the nearest of equally good tiles
 	 */
-	public static Result plan(Snapshot s, int emission, int maxSpots, int minGain, int px, int py, int pz) {
+	public static Result plan(Snapshot s, int emission, int inside, int px, int py, int pz) {
+		return plan(s, emission, inside, px, py, pz, null);
+	}
+
+	/**
+	 * @param keep the spot suggested last time as {x, y, z}, or null. It is kept for as long as it
+	 *        is still a dark, placeable tile inside the scan, so the mark stays put while you walk
+	 *        and only moves once you place the light or the tile gets lit.
+	 */
+	public static Result plan(Snapshot s, int emission, int inside, int px, int py, int pz, int[] keep) {
 		int n = s.size();
 		int tiles = 0;
 		int dark = 0;
@@ -56,82 +65,121 @@ public final class Planner {
 			}
 		}
 
-		if (dark == 0 || emission < 1 || maxSpots < 1) {
+		if (dark == 0 || emission < 1) {
 			return new Result(tiles, dark, List.of());
 		}
 
-		Spread spread = new Spread(s, emission);
-		List<Integer> candidates = new ArrayList<>();
-		List<int[]> lit = new ArrayList<>();
+		if (keep != null && s.contains(keep[0], keep[1], keep[2])) {
+			int k = s.index(keep[0], keep[1], keep[2]);
+
+			if (s.isPlaceable(k) && s.isDark(k)) {
+				return single(s, emission, tiles, dark, k);
+			}
+		}
+
+		int[] depth = depths(s);
+		int target = 1 + Math.max(0, inside);
+		int deepest = 0;
 
 		for (int i = 0; i < n; i++) {
-			if (!s.isPlaceable(i)) {
+			if (s.isPlaceable(i) && s.isDark(i) && depth[i] > deepest) {
+				deepest = depth[i];
+			}
+		}
+
+		// deepest == 0: nothing is lit nearby, so every dark tile is as good as any other.
+		int want = deepest == 0 ? 0 : Math.min(target, deepest);
+		int best = -1;
+		long bestDist = Long.MAX_VALUE;
+
+		for (int i = 0; i < n; i++) {
+			if (!s.isPlaceable(i) || !s.isDark(i) || depth[i] != want) {
 				continue;
 			}
 
-			int[] reached = spread.darkReachedFrom(i);
+			long dx = s.x(i) - px;
+			long dy = s.y(i) - py;
+			long dz = s.z(i) - pz;
+			long dist = dx * dx + dy * dy + dz * dz;
 
-			if (reached.length >= minGain) {
-				candidates.add(i);
-				lit.add(reached);
+			if (dist < bestDist) {
+				best = i;
+				bestDist = dist;
 			}
 		}
 
-		boolean[] done = new boolean[n];
-		List<Spot> spots = new ArrayList<>();
+		if (best < 0) {
+			return new Result(tiles, dark, List.of());
+		}
 
-		for (int round = 0; round < maxSpots; round++) {
-			int best = -1;
-			int bestGain = 0;
-			long bestDist = Long.MAX_VALUE;
+		return single(s, emission, tiles, dark, best);
+	}
 
-			for (int c = 0; c < candidates.size(); c++) {
-				int gain = 0;
+	private static Result single(Snapshot s, int emission, int tiles, int dark, int at) {
+		int[] reached = new Spread(s, emission).darkReachedFrom(at);
+		return new Result(tiles, dark, List.of(new Spot(s.x(at), s.y(at), s.z(at), reached.length, reached)));
+	}
 
-				for (int t : lit.get(c)) {
-					if (!done[t]) {
-						gain++;
-					}
-				}
+	/**
+	 * Depth of every dark tile: 1 for a dark tile next to a lit one, then one more per step into
+	 * the dark. Steps are to the four sides, one block up or down allowed. 0 means not reached.
+	 */
+	private static int[] depths(Snapshot s) {
+		int n = s.size();
+		int[] depth = new int[n];
+		int[] queue = new int[n];
+		int head = 0;
+		int tail = 0;
 
-				if (gain < minGain) {
+		for (int i = 0; i < n; i++) {
+			if (s.isDark(i) && touchesLit(s, i)) {
+				depth[i] = 1;
+				queue[tail++] = i;
+			}
+		}
+
+		while (head < tail) {
+			int cell = queue[head++];
+
+			for (int dir = 0; dir < 4; dir++) {
+				int side = s.neighbour(cell, dir);
+
+				if (side < 0) {
 					continue;
 				}
 
-				int i = candidates.get(c);
-				long dx = s.x(i) - px;
-				long dy = s.y(i) - py;
-				long dz = s.z(i) - pz;
-				long dist = dx * dx + dy * dy + dz * dz;
+				for (int step = -1; step <= 1; step++) {
+					int next = step == 0 ? side : s.neighbour(side, step < 0 ? 5 : 4);
 
-				if (gain > bestGain || (gain == bestGain && dist < bestDist)) {
-					best = c;
-					bestGain = gain;
-					bestDist = dist;
+					if (next >= 0 && s.isDark(next) && depth[next] == 0) {
+						depth[next] = depth[cell] + 1;
+						queue[tail++] = next;
+					}
 				}
 			}
-
-			if (best < 0) {
-				break;
-			}
-
-			int[] fresh = new int[bestGain];
-			int k = 0;
-
-			for (int t : lit.get(best)) {
-				if (!done[t]) {
-					done[t] = true;
-					fresh[k++] = t;
-				}
-			}
-
-			int i = candidates.get(best);
-			spots.add(new Spot(s.x(i), s.y(i), s.z(i), bestGain, fresh));
-			candidates.remove(best);
-			lit.remove(best);
 		}
 
-		return new Result(tiles, dark, List.copyOf(spots));
+		return depth;
+	}
+
+	private static boolean touchesLit(Snapshot s, int cell) {
+		for (int dir = 0; dir < 4; dir++) {
+			int side = s.neighbour(cell, dir);
+
+			if (side < 0) {
+				continue;
+			}
+
+			for (int step = -1; step <= 1; step++) {
+				int next = step == 0 ? side : s.neighbour(side, step < 0 ? 5 : 4);
+
+				if (next >= 0 && s.isTile(next) && s.blockLight(next) > 0) {
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	/** Spreads light from one cell. Scratch space is reused between calls. */

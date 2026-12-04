@@ -32,15 +32,13 @@ public final class LightSpotConfig {
 
 	/** Light level assumed when nothing is held and the mode is ALWAYS. A torch is 14. */
 	public int defaultLevel = 14;
-	/** How many spots to suggest, best first. */
-	public int maxSpots = 3;
-	/** A spot is only suggested if it makes at least this many dark tiles safe. */
-	public int minGain = 3;
+	/** How many tiles past the first dark tile the suggested light goes. */
+	public int insideDepth = 4;
 
 	public boolean showSuggestions = true;
+	/** Colour the lit tiles too (yellow 1-3, green 4 and up), like a light level overlay. */
+	public boolean showGrid = true;
 	public boolean showDarkTiles = true;
-	/** Also tint tiles that already have light, in green. */
-	public boolean showSafeTiles = false;
 	public boolean showHud = true;
 	public boolean seeThrough = false;
 
@@ -49,9 +47,12 @@ public final class LightSpotConfig {
 
 	public float tileOpacity = 0.35f;
 	public float lineWidth = 2.0f;
+	/** How far from you, in blocks, the floor grid is drawn. */
+	public int gridRadius = 8;
 
+	public String lowColor = "#FFE14A";
 	public String darkColor = "#FF3B30";
-	public String nightColor = "#FFC93C";
+	public String nightColor = "#FF8A1F";
 	public String safeColor = "#34C759";
 	public String spotColor = "#4AE3FF";
 	public String coveredColor = "#34C759";
@@ -103,11 +104,11 @@ public final class LightSpotConfig {
 		blocksBelow = Math.clamp(blocksBelow, 1, 16);
 		blocksAbove = Math.clamp(blocksAbove, 1, 16);
 		defaultLevel = Math.clamp(defaultLevel, 1, 15);
-		maxSpots = Math.clamp(maxSpots, 1, 8);
-		minGain = Math.clamp(minGain, 1, 100);
+		insideDepth = Math.clamp(insideDepth, 0, 12);
 		daySkyLight = Math.clamp(daySkyLight, 1, 15);
 		tileOpacity = Math.clamp(tileOpacity, 0.05f, 1.0f);
 		lineWidth = Math.clamp(lineWidth, 0.5f, 8.0f);
+		gridRadius = Math.clamp(gridRadius, 2, 32);
 	}
 
 	public void cycleMode() {

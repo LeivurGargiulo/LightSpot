@@ -46,18 +46,18 @@ public final class SettingsScreen extends Screen {
 				v -> config.showSuggestions = v));
 		addRenderableWidget(toggle(left, y + ROW * 2, "lightspot.settings.dark", () -> config.showDarkTiles,
 				v -> config.showDarkTiles = v));
-		addRenderableWidget(toggle(left, y + ROW * 3, "lightspot.settings.safe", () -> config.showSafeTiles,
-				v -> config.showSafeTiles = v));
+		addRenderableWidget(toggle(left, y + ROW * 3, "lightspot.settings.grid", () -> config.showGrid,
+				v -> config.showGrid = v));
 		addRenderableWidget(toggle(left, y + ROW * 4, "lightspot.settings.hud", () -> config.showHud,
 				v -> config.showHud = v));
 		addRenderableWidget(toggle(left, y + ROW * 5, "lightspot.settings.see_through", () -> config.seeThrough,
 				v -> config.seeThrough = v));
 
 		number(right, y + 14, config.radius, v -> config.radius = v, 4, 32);
-		number(right, y + ROW + 28, config.maxSpots, v -> config.maxSpots = v, 1, 8);
-		number(right + 80, y + ROW + 28, config.minGain, v -> config.minGain = v, 1, 100);
+		number(right, y + ROW + 28, config.insideDepth, v -> config.insideDepth = v, 0, 12);
 		number(right, y + ROW * 2 + 42, config.defaultLevel, v -> config.defaultLevel = v, 1, 15);
 		number(right, y + ROW * 3 + 56, config.daySkyLight, v -> config.daySkyLight = v, 1, 15);
+		number(right + 80, y + 14, config.gridRadius, v -> config.gridRadius = v, 2, 32);
 
 		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
 				.bounds(width / 2 - 100, height - 28, 200, 20).build());
@@ -113,7 +113,7 @@ public final class SettingsScreen extends Screen {
 
 		graphics.centeredText(font, title, width / 2, 12, LABEL);
 		graphics.text(font, Component.translatable("lightspot.settings.radius"), right, y + 2, DIM, false);
-		graphics.text(font, Component.translatable("lightspot.settings.spots"), right, y + ROW + 16, DIM, false);
+		graphics.text(font, Component.translatable("lightspot.settings.inside"), right, y + ROW + 16, DIM, false);
 		graphics.text(font, Component.translatable("lightspot.settings.default_level"), right, y + ROW * 2 + 30, DIM, false);
 		graphics.text(font, Component.translatable("lightspot.settings.day_sky"), right, y + ROW * 3 + 44, DIM, false);
 	}
