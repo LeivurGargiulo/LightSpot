@@ -1,126 +1,46 @@
 package dev.leivur.lightspot.client.gui;
 
 import dev.leivur.lightspot.LightSpotConfig;
-import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
-import java.util.function.IntConsumer;
+import dev.leivur.ui.config.ConfigBuilder;
+import java.util.List;
+import java.util.Locale;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/**
- * The one settings screen, from Mod Menu or from its key. Numbers are text boxes that apply as
- * you type (a half typed value is ignored until it parses), switches are buttons that read
- * their own state.
- */
-public final class SettingsScreen extends Screen {
-	private static final int COLUMN = 150;
-	private static final int ROW = 24;
-	private static final int LABEL = 0xFFFFFFFF;
-	private static final int DIM = 0xFFAAAAAA;
-
-	private final Screen parent;
-	private final LightSpotConfig config = LightSpotConfig.get();
-
-	public SettingsScreen(Screen parent) {
-		super(Component.translatable("lightspot.title"));
-		this.parent = parent;
+/** The one settings screen, from Mod Menu or from its key. Built with LeivurUI's ConfigBuilder. */
+public final class SettingsScreen {
+	private SettingsScreen() {
 	}
 
 	public static void open() {
 		Minecraft mc = Minecraft.getInstance();
-		mc.setScreenAndShow(new SettingsScreen(mc.gui.screen()));
+		mc.setScreenAndShow(create(mc.gui.screen()));
 	}
 
-	@Override
-	protected void init() {
-		int left = width / 2 - COLUMN - 5;
-		int right = width / 2 + 5;
-		int y = 36;
-
-		addRenderableWidget(modeButton(left, y));
-		addRenderableWidget(toggle(left, y + ROW, "lightspot.settings.suggestions", () -> config.showSuggestions,
-				v -> config.showSuggestions = v));
-		addRenderableWidget(toggle(left, y + ROW * 2, "lightspot.settings.dark", () -> config.showDarkTiles,
-				v -> config.showDarkTiles = v));
-		addRenderableWidget(toggle(left, y + ROW * 3, "lightspot.settings.grid", () -> config.showGrid,
-				v -> config.showGrid = v));
-		addRenderableWidget(toggle(left, y + ROW * 4, "lightspot.settings.hud", () -> config.showHud,
-				v -> config.showHud = v));
-		addRenderableWidget(toggle(left, y + ROW * 5, "lightspot.settings.see_through", () -> config.seeThrough,
-				v -> config.seeThrough = v));
-
-		number(right, y + 14, config.radius, v -> config.radius = v, 4, 32);
-		number(right, y + ROW + 28, config.insideDepth, v -> config.insideDepth = v, 0, 12);
-		number(right, y + ROW * 2 + 42, config.defaultLevel, v -> config.defaultLevel = v, 1, 15);
-		number(right, y + ROW * 3 + 56, config.daySkyLight, v -> config.daySkyLight = v, 1, 15);
-		number(right + 80, y + 14, config.gridRadius, v -> config.gridRadius = v, 2, 32);
-
-		addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
-				.bounds(width / 2 - 100, height - 28, 200, 20).build());
-	}
-
-	private Button modeButton(int x, int y) {
-		return Button.builder(modeText(), b -> {
-			config.cycleMode();
-			b.setMessage(modeText());
-		}).bounds(x, y, COLUMN, 20).build();
-	}
-
-	private Component modeText() {
-		return Component.translatable("lightspot.settings.mode",
-				Component.translatable("lightspot.mode." + config.mode.name().toLowerCase()));
-	}
-
-	/** A number box that writes through as soon as what is typed is a valid value in range. */
-	private void number(int x, int y, int initial, IntConsumer set, int min, int max) {
-		EditBox box = new EditBox(font, x, y, 70, 20, Component.literal("number"));
-		box.setMaxLength(4);
-		box.setValue(Integer.toString(initial));
-		box.setResponder(text -> {
-			try {
-				int value = Integer.parseInt(text);
-
-				if (value >= min && value <= max) {
-					set.accept(value);
-				}
-			} catch (NumberFormatException ignored) {
-				// Half typed, such as "" : wait for the rest.
-			}
-		});
-		addRenderableWidget(box);
-	}
-
-	private Button toggle(int x, int y, String key, BooleanSupplier get, Consumer<Boolean> set) {
-		return Button.builder(text(key, get.getAsBoolean()), b -> {
-			set.accept(!get.getAsBoolean());
-			b.setMessage(text(key, get.getAsBoolean()));
-		}).bounds(x, y, COLUMN, 20).build();
-	}
-
-	private static Component text(String key, boolean on) {
-		return Component.translatable(key, Component.translatable(on ? "options.on" : "options.off"));
-	}
-
-	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		super.extractRenderState(graphics, mouseX, mouseY, partialTick);
-		int right = width / 2 + 5;
-		int y = 36;
-
-		graphics.centeredText(font, title, width / 2, 12, LABEL);
-		graphics.text(font, Component.translatable("lightspot.settings.radius"), right, y + 2, DIM, false);
-		graphics.text(font, Component.translatable("lightspot.settings.inside"), right, y + ROW + 16, DIM, false);
-		graphics.text(font, Component.translatable("lightspot.settings.default_level"), right, y + ROW * 2 + 30, DIM, false);
-		graphics.text(font, Component.translatable("lightspot.settings.day_sky"), right, y + ROW * 3 + 44, DIM, false);
-	}
-
-	@Override
-	public void onClose() {
-		config.save();
-		minecraft.setScreenAndShow(parent);
+	public static Screen create(Screen parent) {
+		LightSpotConfig c = LightSpotConfig.get();
+		return ConfigBuilder.create(Component.translatable("lightspot.title"))
+				.onSave(c::save)
+				.choice(Component.translatable("lightspot.settings.mode"), List.of(LightSpotConfig.Mode.values()),
+						() -> c.mode, v -> c.mode = v, LightSpotConfig.Mode.HOLDING,
+						m -> Component.translatable("lightspot.mode." + m.name().toLowerCase(Locale.ROOT)))
+				.toggle(Component.translatable("lightspot.settings.suggestions"), () -> c.showSuggestions,
+						v -> c.showSuggestions = v, true)
+				.toggle(Component.translatable("lightspot.settings.dark"), () -> c.showDarkTiles,
+						v -> c.showDarkTiles = v, true)
+				.toggle(Component.translatable("lightspot.settings.grid"), () -> c.showGrid, v -> c.showGrid = v, true)
+				.toggle(Component.translatable("lightspot.settings.hud"), () -> c.showHud, v -> c.showHud = v, true)
+				.toggle(Component.translatable("lightspot.settings.see_through"), () -> c.seeThrough,
+						v -> c.seeThrough = v, false)
+				.integer(Component.translatable("lightspot.settings.radius"), () -> c.radius, v -> c.radius = v, 12, 4, 32)
+				.integer(Component.literal("Grid radius"), () -> c.gridRadius, v -> c.gridRadius = v, 8, 2, 32)
+				.integer(Component.translatable("lightspot.settings.inside"), () -> c.insideDepth,
+						v -> c.insideDepth = v, 4, 0, 12)
+				.integer(Component.translatable("lightspot.settings.default_level"), () -> c.defaultLevel,
+						v -> c.defaultLevel = v, 14, 1, 15)
+				.integer(Component.translatable("lightspot.settings.day_sky"), () -> c.daySkyLight,
+						v -> c.daySkyLight = v, 8, 1, 15)
+				.build(parent);
 	}
 }

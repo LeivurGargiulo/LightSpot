@@ -14,6 +14,8 @@ Hold a torch, lantern or any other light source and LightSpot shows:
 
 Nothing needs a game option or a command: the overlay turns on by itself when you pick up a light and off when you put it away.
 
+**Requires [LeivurUI](https://github.com/LeivurGargiulo/LeivurUI)** (shared GUI library) next to this mod in `mods/`. To build from source, put `leivurui-<version>+26.3.jar` (built from the LeivurUI repo) in `libs/`.
+
 ## How the spot is chosen
 
 It copies what you would do by hand with a light level overlay: find the dark zone, start at the first 0 next to a lit tile, and go 4 tiles into the dark. The light goes there. That is the only suggestion; place it and the next one appears. The 4 is a setting (`insideDepth`).
