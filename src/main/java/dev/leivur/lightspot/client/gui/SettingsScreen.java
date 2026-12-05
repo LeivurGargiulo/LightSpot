@@ -34,7 +34,7 @@ public final class SettingsScreen {
 				.toggle(Component.translatable("lightspot.settings.see_through"), () -> c.seeThrough,
 						v -> c.seeThrough = v, false)
 				.integer(Component.translatable("lightspot.settings.radius"), () -> c.radius, v -> c.radius = v, 12, 4, 32)
-				.integer(Component.literal("Grid radius"), () -> c.gridRadius, v -> c.gridRadius = v, 8, 2, 32)
+				.integer(Component.translatable("lightspot.settings.grid_radius"), () -> c.gridRadius, v -> c.gridRadius = v, 8, 2, 32)
 				.integer(Component.translatable("lightspot.settings.inside"), () -> c.insideDepth,
 						v -> c.insideDepth = v, 4, 0, 12)
 				.integer(Component.translatable("lightspot.settings.default_level"), () -> c.defaultLevel,

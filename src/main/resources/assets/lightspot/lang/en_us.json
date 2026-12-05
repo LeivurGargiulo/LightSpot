@@ -23,5 +23,6 @@
   "lightspot.settings.radius": "Scan radius",
   "lightspot.settings.inside": "Tiles past the dark edge",
   "lightspot.settings.default_level": "Light level when empty handed",
-  "lightspot.settings.day_sky": "Sky light that counts as day"
+  "lightspot.settings.day_sky": "Sky light that counts as day",
+  "lightspot.settings.grid_radius": "Grid radius"
 }

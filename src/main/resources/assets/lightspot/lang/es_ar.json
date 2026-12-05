@@ -23,5 +23,6 @@
   "lightspot.settings.radius": "Radio de escaneo",
   "lightspot.settings.inside": "Bloques pasado el borde oscuro",
   "lightspot.settings.default_level": "Nivel de luz con la mano vacía",
-  "lightspot.settings.day_sky": "Luz de cielo que cuenta como día"
+  "lightspot.settings.day_sky": "Luz de cielo que cuenta como día",
+  "lightspot.settings.grid_radius": "Radio de la cuadrícula"
 }
